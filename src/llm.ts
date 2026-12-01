@@ -46,7 +46,8 @@ ${previousText || "None"}`;
       ],
       max_completion_tokens: 900,
       temperature: 0.9,
-      response_format: { type: "json_object" }
+      response_format: { type: "json_object" },
+      chat_template_kwargs: { enable_thinking: false }
     }),
     signal: AbortSignal.timeout(60000)
   });
@@ -54,9 +55,11 @@ ${previousText || "None"}`;
 
   const data = await response.json() as any;
   const raw =
-    data?.choices?.[0]?.message?.content ??
-    data?.result?.response ??
-    data?.result?.choices?.[0]?.message?.content ??
+    data?.choices?.[0]?.message?.content ||
+    data?.choices?.[0]?.message?.reasoning_content ||
+    data?.result?.response ||
+    data?.result?.choices?.[0]?.message?.content ||
+    data?.result?.choices?.[0]?.message?.reasoning_content ||
     data?.result?.text;
   if (typeof raw !== "string" || !raw.trim()) {
     throw new Error(`Cloudflare concept response had no generated text: ${JSON.stringify(data).slice(0, 2000)}`);
