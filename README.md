@@ -1,23 +1,33 @@
 # Promptly Visual Agent
 
-Separate automation repository for the Promptly Visual Trend Generator.
+Promptly'nin ana reposundan ayrı çalışan otomatik Visual Trend Generator.
 
-## Goal
+## Akış
 
-Every scheduled run will research visual signals, avoid repeated concepts, create an original prompt, generate an image through a provider fallback chain, and save it as a private Promptly draft. It will never publish automatically.
+GitHub Actions → güncel görsel trend sinyalleri → Cloudflare AI ile özgün konsept → FLUX.1 Schnell görseli → Promptly özel taslağı + görsel eki.
 
-## Architecture
+## Güvenlik
 
-GitHub Actions → trend research → concept/prompt → image provider → persistent image URL → Promptly draft
+- Promptly API key yalnız GitHub Actions secret olarak kullanılır.
+- Cloudflare API token ve account ID yalnız GitHub Actions secret olarak kullanılır.
+- Otomatik yayınlama yoktur; oluşturulan içerik private draft olarak kalır.
+- Ana Promptly uygulama reposuna kod yazılmaz.
 
-## Status
+## Zamanlama
 
-Bootstrap skeleton installed. Next: real trend research, image-provider router, and Promptly MCP/API bridge.
+Her saat :42. Ayrıca GitHub Actions içinden manuel çalıştırılabilir.
 
-## Schedule
+## Sağlayıcılar
 
-Hourly at minute 42, plus manual workflow dispatch.
+- Trend sinyalleri: Google News RSS
+- Konsept üretimi: Cloudflare Workers AI, Llama 3.2 3B
+- Görsel üretimi: Cloudflare Workers AI, FLUX.1 Schnell
+- Draft + görsel depolama: Promptly API / media-upload
 
-## Secrets
+## GitHub Secrets
 
-Store credentials only in GitHub Actions repository secrets. Never commit secrets.
+- PROMPTLY_API_KEY
+- CLOUDFLARE_API_TOKEN
+- CLOUDFLARE_ACCOUNT_ID
+
+Secret değerlerini repoya commit etmeyin.
