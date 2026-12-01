@@ -42,6 +42,20 @@ function normalizeSubcategory(category: string, value: unknown): string {
   const options = CATEGORIES[category] || [];
   const subcategory = String(value || "").trim().toLowerCase();
   if (options.includes(subcategory)) return subcategory;
+
+  const owners = Object.entries(CATEGORIES)
+    .filter(([, subs]) => subs.includes(subcategory))
+    .map(([owner]) => owner);
+
+  if (owners.length === 1) {
+    console.warn(JSON.stringify({
+      taxonomyRepair: true,
+      from: { category, subcategory },
+      to: { category: owners[0], subcategory }
+    }));
+    return subcategory;
+  }
+
   throw new Error(`Invalid taxonomy subcategory: ${String(value)} for ${category}`);
 }
 
@@ -221,8 +235,15 @@ ${rejectedText || "None"}`;
 
   if (!parsed.title || !parsed.prompt) throw new Error("Concept JSON is missing required fields");
 
-  const category = normalizeCategory(parsed.category);
-  const subcategory = normalizeSubcategory(category, parsed.subcategory);
+  let category = normalizeCategory(parsed.category);
+  const requestedSubcategory = String(parsed.subcategory || "").trim().toLowerCase();
+  const subcategoryOwners = Object.entries(CATEGORIES)
+    .filter(([, subs]) => subs.includes(requestedSubcategory))
+    .map(([owner]) => owner);
+  if (!CATEGORIES[category]?.includes(requestedSubcategory) && subcategoryOwners.length === 1) {
+    category = subcategoryOwners[0];
+  }
+  const subcategory = normalizeSubcategory(category, requestedSubcategory);
   const variables = normalizeVariables(parsed.variables);
 
   if (variables.length < 2) {
