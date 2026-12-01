@@ -1,5 +1,14 @@
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
+export type PromptVariable = {
+  name: string;
+  defaultValue: string;
+  description: string;
+  type: "text" | "select" | "multi_select" | "number" | "slider" | "toggle";
+  options: Array<{ label: string; value: string }>;
+  config: Record<string, unknown>;
+};
+
 export type CreativeConcept = {
   title: string;
   prompt: string;
@@ -7,9 +16,87 @@ export type CreativeConcept = {
   category: string;
   subcategory: string;
   tags: string[];
+  variables: PromptVariable[];
   noveltyScore: number;
   noveltyReason: string;
 };
+
+const CATEGORIES: Record<string, string[]> = {
+  "Human & Character": ["Portrait", "Character Design", "Fashion", "Lifestyle"],
+  "Photography": ["Portrait Photography", "Product Photography", "Editorial Photography", "Landscape Photography"],
+  "Art & Illustration": ["Digital Art", "Illustration", "Concept Art", "3D Art"],
+  "Style": ["Cinematic", "Minimal", "Retro", "Futuristic"],
+  "Product & Commercial": ["Product Hero", "Advertising", "Branding", "Packaging"],
+  "Space & Environment": ["Architecture", "Interior", "Nature", "Worldbuilding"],
+  "Design": ["Poster", "Graphic Design", "Typography", "UI Design"]
+};
+
+function normalizeCategory(value: unknown): string {
+  const category = String(value || "").trim();
+  return Object.prototype.hasOwnProperty.call(CATEGORIES, category) ? category : "Art & Illustration";
+}
+
+function normalizeSubcategory(category: string, value: unknown): string {
+  const options = CATEGORIES[category] || [];
+  const subcategory = String(value || "").trim();
+  return options.includes(subcategory) ? subcategory : options[0];
+}
+
+function normalizeVariableName(value: unknown): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+}
+
+function normalizeVariables(value: unknown): PromptVariable[] {
+  if (!Array.isArray(value)) return [];
+
+  const result: PromptVariable[] = [];
+  const seen = new Set<string>();
+
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const name = normalizeVariableName((item as any).name);
+    const defaultValue = String((item as any).defaultValue ?? "").trim();
+    if (!name || !defaultValue || seen.has(name)) continue;
+
+    const type = ["text", "select", "multi_select", "number", "slider", "toggle"].includes((item as any).type)
+      ? (item as any).type
+      : "text";
+
+    const options = Array.isArray((item as any).options)
+      ? (item as any).options
+          .filter((o: any) => o && o.label != null && o.value != null)
+          .map((o: any) => ({ label: String(o.label), value: String(o.value) }))
+          .slice(0, 12)
+      : [];
+
+    result.push({
+      name,
+      defaultValue,
+      description: String((item as any).description || "").slice(0, 300),
+      type,
+      options,
+      config: typeof (item as any).config === "object" && (item as any).config ? (item as any).config : {}
+    });
+
+    if (result.length >= 6) break;
+    seen.add(name);
+  }
+
+  return result;
+}
+
+export function renderPromptWithDefaults(prompt: string, variables: PromptVariable[]): string {
+  let rendered = prompt;
+  for (const variable of variables) {
+    rendered = rendered.replace(new RegExp(`\\{\\{\\s*${variable.name}\\s*\\}\\}`, "gi"), variable.defaultValue);
+  }
+  return rendered;
+}
 
 export async function generateCreativeConcept(input: {
   trends: Array<{ title: string; source: string; link: string }>;
@@ -28,24 +115,53 @@ export async function generateCreativeConcept(input: {
     `- ${p.title} | ${p.prompt} | rejection: ${p.reason || "too similar"}`
   ).join("\n");
 
+  const categoryMap = Object.entries(CATEGORIES)
+    .map(([category, subs]) => `- ${category}: ${subs.join(", ")}`)
+    .join("\n");
+
   const instruction = `You are the creative director for Promptly Visual Trend Generator.
 
-Create ONE genuinely original visual concept from the live trend signals.
+Create ONE genuinely original, reusable visual prompt concept from the live trend signals.
 
-IMPORTANT NOVELTY RULES:
+NOVELTY:
 - Do not copy or closely imitate an existing artwork, creator, campaign, prompt or composition.
 - Do not merely rename or cosmetically remix previous drafts.
 - A concept is NOT original if it keeps the same subject + setting + composition with only minor changes.
-- Deliberately change at least three major dimensions when near a previous concept: subject, visual metaphor, composition/camera, environment, material, lighting, or production technique.
-- Prefer surprising but commercially usable visual directions.
-- The final image must be practical for FLUX image generation.
-- noveltyScore is your estimate from 0-100. Score 90+ only when the concept is clearly distinct from the previous set.
-- If a rejected candidate is listed, make the new candidate materially different from it.
+- Deliberately change at least three major dimensions when near a previous concept.
+- Score 90+ only when clearly distinct.
+- If a rejected candidate is listed, make the new candidate materially different.
+
+CATEGORY:
+- You MUST choose exactly one category from the allowed category map below.
+- You MUST choose exactly one matching subcategory from that category.
+- Never invent a category or subcategory.
+
+REUSABLE VARIABLES:
+- The prompt MUST contain 2-6 meaningful reusable placeholders using exactly this syntax: {{variable_name}}.
+- Variables should represent dimensions a Promptly user could realistically change, such as subject, environment, material, color palette, lighting, camera, wardrobe or visual style.
+- Do NOT create variables for fixed composition instructions or generic quality words.
+- Every placeholder used in the prompt MUST have a matching entry in variables.
+- Every variable entry MUST have a defaultValue that produces a complete, coherent image when substituted.
+- Prefer type "select" when there are 2-6 sensible alternatives; otherwise use "text".
+- For select variables, provide 2-6 useful options.
+- The final prompt with all default values substituted must still be a strong FLUX image prompt.
 
 Return ONLY valid JSON with exactly these keys:
-title, prompt, description, category, subcategory, tags, noveltyScore, noveltyReason.
+title, prompt, description, category, subcategory, tags, variables, noveltyScore, noveltyReason.
 
-category must be one of: Human & Character, Photography, Art & Illustration, Style, Product & Commercial, Space & Environment, Design.
+Allowed category map:
+${categoryMap}
+
+variables must be an array of objects:
+{
+  "name": "snake_case_name",
+  "defaultValue": "default value",
+  "description": "what the user can change",
+  "type": "text" or "select",
+  "options": [{"label":"...","value":"..."}],
+  "config": {}
+}
+
 tags must be an array of 3-7 short strings.
 noveltyScore must be an integer 0-100.
 noveltyReason must briefly identify why this concept is distinct.
@@ -71,7 +187,7 @@ ${rejectedText || "None"}`;
         { role: "system", content: "You are an expert visual art director. Output strict JSON only." },
         { role: "user", content: instruction }
       ],
-      max_completion_tokens: 1000,
+      max_completion_tokens: 1400,
       temperature: 1.0,
       response_format: { type: "json_object" },
       chat_template_kwargs: { enable_thinking: false }
@@ -92,20 +208,37 @@ ${rejectedText || "None"}`;
     throw new Error(`Cloudflare concept response had no generated text: ${JSON.stringify(data).slice(0, 2000)}`);
   }
 
-  const cleaned = raw.replace(/^\s*```json\s*/i, "").replace(/\s*```\s*$/i, "").trim();
+  const cleaned = raw.replace(/^\s*\`\`\`json\s*/i, "").replace(/\s*\`\`\`\s*$/i, "").trim();
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("Concept model did not return JSON");
   const parsed = JSON.parse(cleaned.slice(start, end + 1));
 
-  if (!parsed.title || !parsed.prompt || !parsed.category) throw new Error("Concept JSON is missing required fields");
+  if (!parsed.title || !parsed.prompt) throw new Error("Concept JSON is missing required fields");
+
+  const category = normalizeCategory(parsed.category);
+  const subcategory = normalizeSubcategory(category, parsed.subcategory);
+  const variables = normalizeVariables(parsed.variables);
+
+  if (variables.length < 2) {
+    throw new Error("Concept JSON did not contain at least 2 valid reusable variables");
+  }
+
+  const placeholderNames = Array.from(
+    new Set(Array.from(String(parsed.prompt).matchAll(/{{\s*([a-zA-Z0-9_]+)\s*}}/g)).map((m) => m[1].toLowerCase()))
+  );
+  const variableNames = new Set(variables.map((v) => v.name));
+  const missing = placeholderNames.filter((name) => !variableNames.has(name));
+  if (missing.length) throw new Error(`Prompt contains variables without definitions: ${missing.join(", ")}`);
+
   return {
     title: String(parsed.title).slice(0, 200),
     prompt: String(parsed.prompt).slice(0, 50000),
     description: String(parsed.description || "Automatically generated by Promptly Visual Agent.").slice(0, 5000),
-    category: String(parsed.category),
-    subcategory: String(parsed.subcategory || "Experimental"),
+    category,
+    subcategory,
     tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).slice(0, 7) : ["visual-trend", "promptly-agent"],
+    variables,
     noveltyScore: Math.max(0, Math.min(100, Number(parsed.noveltyScore) || 0)),
     noveltyReason: String(parsed.noveltyReason || "").slice(0, 500)
   };
