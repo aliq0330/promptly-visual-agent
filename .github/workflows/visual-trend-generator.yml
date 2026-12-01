@@ -12,21 +12,23 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
+
       - name: Install dependencies
         run: npm install
+
       - name: Run generator
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          PROMPTLY_API_URL: ${{ secrets.PROMPTLY_API_URL }}
           PROMPTLY_API_KEY: ${{ secrets.PROMPTLY_API_KEY }}
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
         run: npm run run
