@@ -95,7 +95,8 @@ async function main() {
   const reportId = (report?.items || []).find((item: any) => item?.id)?.id;
   const promptId = reportId || await findDraftIdByTitle(concept.title);
 
-  const imagePrompt = renderPromptWithDefaults(concept.prompt, concept.variables);\n  const image = await generateImage(imagePrompt);
+  const imagePrompt = renderPromptWithDefaults(concept.prompt, concept.variables);
+  const image = await generateImage(imagePrompt);
   const generationId = `promptly_visual_trend_${new Date().toISOString().replace(/[:.]/g, "-")}`;
   await attachImage(promptId, image, generationId, concept.title);
 
