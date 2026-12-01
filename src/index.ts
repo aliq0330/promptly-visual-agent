@@ -1,6 +1,6 @@
 import { researchTrends } from "./trend.js";
 import { generateImage } from "./image.js";
-import { generateCreativeConcept, type CreativeConcept } from "./llm.js";
+import { generateCreativeConcept, renderPromptWithDefaults, type CreativeConcept } from "./llm.js";
 import { attachImage, createDraft, findDraftIdByTitle, listDrafts } from "./promptly.js";
 
 const NOVELTY_THRESHOLD = 78;
@@ -89,13 +89,13 @@ async function main() {
     subcategory: concept.subcategory,
     tools: [],
     tags: concept.tags,
-    variables: []
+    variables: concept.variables
   });
 
   const reportId = (report?.items || []).find((item: any) => item?.id)?.id;
   const promptId = reportId || await findDraftIdByTitle(concept.title);
 
-  const image = await generateImage(concept.prompt);
+  const imagePrompt = renderPromptWithDefaults(concept.prompt, concept.variables);\n  const image = await generateImage(imagePrompt);
   const generationId = `promptly_visual_trend_${new Date().toISOString().replace(/[:.]/g, "-")}`;
   await attachImage(promptId, image, generationId, concept.title);
 
