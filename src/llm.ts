@@ -34,25 +34,33 @@ ${trendText || "No live signals available; invent a fresh direction."}
 PREVIOUS PROMPTLY DRAFTS TO AVOID:
 ${previousText || "None"}`;
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${MODEL}`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`;
   const response = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
+      model: MODEL,
       messages: [
         { role: "system", content: "You are an expert visual art director. Output strict JSON only." },
         { role: "user", content: instruction }
       ],
-      max_tokens: 900,
-      temperature: 0.9
+      max_completion_tokens: 900,
+      temperature: 0.9,
+      response_format: { type: "json_object" }
     }),
     signal: AbortSignal.timeout(60000)
   });
   if (!response.ok) throw new Error(`Cloudflare concept generation failed: ${response.status} ${await response.text()}`);
 
   const data = await response.json() as any;
-  const raw = data?.result?.response;
-  if (typeof raw !== "string") throw new Error("Cloudflare concept response was empty");
+  const raw =
+    data?.choices?.[0]?.message?.content ??
+    data?.result?.response ??
+    data?.result?.choices?.[0]?.message?.content ??
+    data?.result?.text;
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error(`Cloudflare concept response had no generated text: ${JSON.stringify(data).slice(0, 2000)}`);
+  }
 
   const cleaned = raw.replace(/^\s*```json\s*/i, "").replace(/\s*```\s*$/i, "").trim();
   const start = cleaned.indexOf("{");
