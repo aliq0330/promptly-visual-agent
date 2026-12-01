@@ -1,4 +1,4 @@
-const MODEL = "@cf/meta/llama-3.2-3b-instruct";
+const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
 export async function generateCreativeConcept(input: {
   trends: Array<{ title: string; source: string; link: string }>;
