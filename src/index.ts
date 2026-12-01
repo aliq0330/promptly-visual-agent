@@ -1,18 +1,82 @@
 import { researchTrends } from "./trend.js";
 import { generateImage } from "./image.js";
-import { generateCreativeConcept } from "./llm.js";
+import { generateCreativeConcept, type CreativeConcept } from "./llm.js";
 import { attachImage, createDraft, findDraftIdByTitle, listDrafts } from "./promptly.js";
+
+const NOVELTY_THRESHOLD = 78;
+const MAX_CONCEPT_ATTEMPTS = 3;
+
+function normalize(text: string): Set<string> {
+  return new Set(
+    text.toLowerCase()
+      .replace(/[^a-z0-9çğıöşüâîû]+/gi, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4)
+  );
+}
+
+function lexicalSimilarity(a: string, b: string): number {
+  const aa = normalize(a);
+  const bb = normalize(b);
+  if (!aa.size || !bb.size) return 0;
+  let intersection = 0;
+  for (const word of aa) if (bb.has(word)) intersection++;
+  return intersection / Math.max(1, Math.min(aa.size, bb.size));
+}
+
+function localSimilarity(candidate: CreativeConcept, previous: Array<{ title?: string; promptText?: string }>): number {
+  const candidateText = `${candidate.title} ${candidate.prompt}`;
+  return previous.reduce((max, p) => {
+    const previousText = `${p.title || ""} ${p.promptText || ""}`;
+    return Math.max(max, lexicalSimilarity(candidateText, previousText));
+  }, 0);
+}
 
 async function main() {
   const trends = await researchTrends();
   const previous = await listDrafts();
-  const concept = await generateCreativeConcept({
-    trends,
-    previous: previous.map((p) => ({ title: p.title, promptText: p.promptText }))
-  });
 
-  if (previous.some((p) => p.title === concept.title)) {
-    console.log("Duplicate concept detected; skipping:", concept.title);
+  const rejected: Array<{ title: string; prompt: string; reason: string }> = [];
+  let concept: CreativeConcept | null = null;
+
+  for (let attempt = 1; attempt <= MAX_CONCEPT_ATTEMPTS; attempt++) {
+    const candidate = await generateCreativeConcept({
+      trends,
+      previous: previous.map((p) => ({ title: p.title, promptText: p.promptText })),
+      rejected
+    });
+
+    const similarity = localSimilarity(candidate, previous);
+    const titleDuplicate = previous.some(
+      (p) => (p.title || "").trim().toLowerCase() === candidate.title.trim().toLowerCase()
+    );
+    const similarityScore = Math.round(similarity * 100);
+    const accepted = !titleDuplicate && candidate.noveltyScore >= NOVELTY_THRESHOLD && similarityScore < 55;
+
+    console.log(JSON.stringify({
+      attempt,
+      title: candidate.title,
+      modelNovelty: candidate.noveltyScore,
+      localSimilarity: similarityScore,
+      accepted
+    }));
+
+    if (accepted) {
+      concept = candidate;
+      break;
+    }
+
+    rejected.push({
+      title: candidate.title,
+      prompt: candidate.prompt.slice(0, 800),
+      reason: titleDuplicate
+        ? "duplicate title"
+        : `novelty=${candidate.noveltyScore}, localSimilarity=${similarityScore}`
+    });
+  }
+
+  if (!concept) {
+    console.log("No sufficiently novel concept found after retries; skipping image generation.");
     return;
   }
 
@@ -39,6 +103,8 @@ async function main() {
     ok: true,
     title: concept.title,
     promptId,
+    noveltyScore: concept.noveltyScore,
+    noveltyReason: concept.noveltyReason,
     trendSignals: trends.length
   }));
 }
