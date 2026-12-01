@@ -1,0 +1,12 @@
+{
+  "imageProviders": [
+    {
+      "name": "cloudflare-workers-ai",
+      "enabled": true,
+      "model": "@cf/black-forest-labs/flux-1-schnell"
+    },
+    { "name": "pollinations", "enabled": true }
+  ],
+  "trendResearch": { "provider": "llm", "avoidRepeats": true },
+  "output": { "promptlyStatus": "draft", "autoPublish": false }
+}
