@@ -1,7 +1,7 @@
 const DEFAULT_BASE = "https://xqxybhjcyrvaroknucdq.supabase.co/functions/v1";
 
 function baseUrl() {
-  return (process.env.PROMPTLY_API_BASE_URL || DEFAULT_BASE).replace(/\\/$/, "");
+  return (process.env.PROMPTLY_API_BASE_URL || DEFAULT_BASE).replace(/\/$/, "");
 }
 
 function headers() {
