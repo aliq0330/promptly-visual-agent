@@ -34,7 +34,7 @@ ${trendText || "No live signals available; invent a fresh direction."}
 PREVIOUS PROMPTLY DRAFTS TO AVOID:
 ${previousText || "None"}`;
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${encodeURIComponent(MODEL)}`;
+  const url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${MODEL}`;
   const response = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
