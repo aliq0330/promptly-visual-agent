@@ -34,9 +34,10 @@ async function dispatchWorkflow(env) {
   const owner = env.GITHUB_OWNER || "aliq0330";
   const repo = env.GITHUB_REPO || "promptly-visual-agent";
   const workflow = env.WORKFLOW_FILE || "visual-trend-generator.yml";
+  const token = env.GITHUB_TOKEN_SECRET;
 
-  if (!env.GITHUB_TOKEN) {
-    throw new Error("GITHUB_TOKEN secret is missing");
+  if (!token) {
+    throw new Error("GITHUB_TOKEN_SECRET secret is missing");
   }
 
   const response = await fetch(
@@ -45,7 +46,7 @@ async function dispatchWorkflow(env) {
       method: "POST",
       headers: {
         "Accept": "application/vnd.github+json",
-        "Authorization": `Bearer ${env.GITHUB_TOKEN}`,
+        "Authorization": `Bearer ${token}`,
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "promptly-visual-agent-scheduler",
         "Content-Type": "application/json",
@@ -61,8 +62,6 @@ async function dispatchWorkflow(env) {
       `GitHub workflow dispatch failed: ${response.status} ${body}`
     );
   }
-
-  console.log(`Dispatched ${owner}/${repo}/${workflow}`);
 
   return {
     ok: true,
