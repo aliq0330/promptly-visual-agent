@@ -15,7 +15,7 @@ GitHub Actions → güncel görsel trend sinyalleri → Cloudflare AI ile özgü
 
 ## Zamanlama
 
-Her saat :42. Ayrıca GitHub Actions içinden manuel çalıştırılabilir.
+Her 5 dakikada bir (`*/5 * * * *`). İki tetikleyici vardır: GitHub Actions `schedule` ve `scheduler/` altındaki Cloudflare Worker (`workflow_dispatch`). GitHub zamanlanmış workflow'ları yük altında geciktirebilir veya atlayabilir; bu yüzden Worker asıl güvenilir tetikleyicidir. `concurrency` ayarı aynı anda tek çalıştırma sağlar. Ayrıca GitHub Actions içinden manuel çalıştırılabilir.
 
 ## Sağlayıcılar
 
