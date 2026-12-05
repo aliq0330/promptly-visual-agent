@@ -1,7 +1,8 @@
 import { researchTrends } from "./trend.js";
 import { generateImage } from "./image.js";
 import { generateCreativeConcept, renderPromptWithDefaults, type CreativeConcept } from "./llm.js";
-import { attachImage, createDraft, findDraftIdByTitle, listDrafts } from "./promptly.js";
+import { attachImage, createDraft, findDraftIdByTitle, listRecentPrompts } from "./promptly.js";
+import { bannedWords, findBannedWord, pickBrief } from "./brief.js";
 
 const NOVELTY_THRESHOLD = 78;
 const MAX_CONCEPT_ATTEMPTS = 3;
@@ -33,28 +34,37 @@ function localSimilarity(candidate: CreativeConcept, previous: Array<{ title?: s
 }
 
 async function main() {
-  const trends = await researchTrends();
-  const previous = await listDrafts();
+  const previous = await listRecentPrompts();
+  const banned = bannedWords(previous);
+  console.log(JSON.stringify({ previousCount: previous.length, banned }));
 
   const rejected: Array<{ title: string; prompt: string; reason: string }> = [];
   let concept: CreativeConcept | null = null;
 
   for (let attempt = 1; attempt <= MAX_CONCEPT_ATTEMPTS; attempt++) {
+    // A fresh random brief per attempt keeps every concept in a different corner of the taxonomy.
+    const brief = pickBrief(previous);
+    const trends = await researchTrends(brief.subcategory);
     const candidate = await generateCreativeConcept({
       trends,
       previous: previous.map((p) => ({ title: p.title, promptText: p.promptText })),
-      rejected
+      rejected,
+      brief,
+      banned
     });
 
     const similarity = localSimilarity(candidate, previous);
     const titleDuplicate = previous.some(
       (p) => (p.title || "").trim().toLowerCase() === candidate.title.trim().toLowerCase()
     );
+    const bannedHit = findBannedWord(`${candidate.title} ${candidate.description} ${candidate.prompt}`, banned);
     const similarityScore = Math.round(similarity * 100);
-    const accepted = !titleDuplicate && candidate.noveltyScore >= NOVELTY_THRESHOLD && similarityScore < 55;
+    const accepted = !titleDuplicate && !bannedHit && candidate.noveltyScore >= NOVELTY_THRESHOLD && similarityScore < 55;
 
     console.log(JSON.stringify({
       attempt,
+      brief: { category: brief.category, subcategory: brief.subcategory, medium: brief.medium, anchor: brief.anchor },
+      bannedHit,
       title: candidate.title,
       modelNovelty: candidate.noveltyScore,
       localSimilarity: similarityScore,
@@ -71,7 +81,9 @@ async function main() {
       prompt: candidate.prompt.slice(0, 800),
       reason: titleDuplicate
         ? "duplicate title"
-        : `novelty=${candidate.noveltyScore}, localSimilarity=${similarityScore}`
+        : bannedHit
+          ? `contains banned word "${bannedHit}"`
+          : `novelty=${candidate.noveltyScore}, localSimilarity=${similarityScore}`
     });
   }
 
@@ -106,7 +118,8 @@ async function main() {
     promptId,
     noveltyScore: concept.noveltyScore,
     noveltyReason: concept.noveltyReason,
-    trendSignals: trends.length
+    category: concept.category,
+    subcategory: concept.subcategory
   }));
 }
 

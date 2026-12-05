@@ -29,11 +29,27 @@ type PromptDraft = {
   }>;
 };
 
-export async function listDrafts(limit = 50): Promise<any[]> {
-  const response = await fetch(`${baseUrl()}/api/v1/me/prompts?status=draft&limit=${limit}`, { headers: headers(), signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`Promptly list drafts failed: ${response.status} ${await response.text()}`);
+export async function listDrafts(limit = 50, status: "draft" | "published" = "draft"): Promise<any[]> {
+  const response = await fetch(`${baseUrl()}/api/v1/me/prompts?status=${status}&limit=${limit}`, { headers: headers(), signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`Promptly list ${status} prompts failed: ${response.status} ${await response.text()}`);
   const data = await response.json() as { items?: any[] };
   return data.items || [];
+}
+
+/** Drafts and published prompts, newest first. Created items can show up as "published" (private), so both are needed. */
+export async function listRecentPrompts(limit = 50): Promise<any[]> {
+  const all: any[] = [];
+  for (const status of ["draft", "published"] as const) {
+    try {
+      all.push(...await listDrafts(limit, status));
+    } catch (error) {
+      console.warn(`Could not list ${status} prompts: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  const seen = new Set<string>();
+  return all
+    .filter((p) => !p?.id || (!seen.has(p.id) && seen.add(p.id)))
+    .sort((a, b) => String(b?.createdAt || "").localeCompare(String(a?.createdAt || "")));
 }
 
 export async function createDraft(draft: PromptDraft): Promise<any> {
@@ -89,7 +105,7 @@ export function extractCreatedId(report: any): string | null {
 }
 
 export async function findDraftIdByTitle(title: string): Promise<string> {
-  const drafts = await listDrafts();
+  const drafts = await listRecentPrompts();
   const exact = drafts.find((item) => item?.title === title && typeof item?.id === "string");
   if (!exact) throw new Error(`Created draft not found by title: ${title}`);
   return exact.id;

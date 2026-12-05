@@ -21,7 +21,9 @@ export type CreativeConcept = {
   noveltyReason: string;
 };
 
-const CATEGORIES: Record<string, string[]> = {
+import type { Brief } from "./brief.js";
+
+export const CATEGORIES: Record<string, string[]> = {
   "human_character": ["portrait","character","character_design","human","child","elderly","group","couple","fashion","beauty","makeup","hair","body_pose"],
   "photography": ["portrait_photography","street_photography","landscape","nature","night_photography","studio","wedding","travel","architectural_photography","product_photography","food_photography","fashion_photography","macro","wildlife","minimal","cinematic_photography","black_white"],
   "art_illustration": ["digital_art","concept_art","illustration","cartoon","drawing","oil_painting","watercolor","sketch","pixel_art","poster","collage","character_illustration","painting","anime_art","manga_art","3d_art","fantasy_art","sci_fi_art","children_s_illustration"],
@@ -31,33 +33,6 @@ const CATEGORIES: Record<string, string[]> = {
   "nature_environment": ["landscape","mountain","sea","forest","desert","animal","plant","space","planet","weather","flower","sunset","sky","seasons"],
   "design": ["ui","ux","web_design","mobile_app","dashboard","poster","banner","social_media","presentation","infographic","logo_design","branding","typography","3d_design","graphic_design"]
 };
-
-function normalizeCategory(value: unknown): string {
-  const category = String(value || "").trim().toLowerCase();
-  if (Object.prototype.hasOwnProperty.call(CATEGORIES, category)) return category;
-  throw new Error(`Invalid taxonomy category: ${String(value)}`);
-}
-
-function normalizeSubcategory(category: string, value: unknown): string {
-  const options = CATEGORIES[category] || [];
-  const subcategory = String(value || "").trim().toLowerCase();
-  if (options.includes(subcategory)) return subcategory;
-
-  const owners = Object.entries(CATEGORIES)
-    .filter(([, subs]) => subs.includes(subcategory))
-    .map(([owner]) => owner);
-
-  if (owners.length === 1) {
-    console.warn(JSON.stringify({
-      taxonomyRepair: true,
-      from: { category, subcategory },
-      to: { category: owners[0], subcategory }
-    }));
-    return subcategory;
-  }
-
-  throw new Error(`Invalid taxonomy subcategory: ${String(value)} for ${category}`);
-}
 
 function normalizeVariableName(value: unknown): string {
   return String(value || "")
@@ -119,26 +94,34 @@ export async function generateCreativeConcept(input: {
   trends: Array<{ title: string; source: string; link: string }>;
   previous: Array<{ title?: string; promptText?: string }>;
   rejected?: Array<{ title: string; prompt: string; reason?: string }>;
+  brief: Brief;
+  banned: string[];
 }): Promise<CreativeConcept> {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!account || !token) throw new Error("Cloudflare credentials are missing");
 
-  const trendText = input.trends.slice(0, 15).map((t) => `- ${t.title} | ${t.source}`).join("\n");
-  const previousText = input.previous.slice(0, 80)
-    .map((p) => `- ${p.title || ""} | ${(p.promptText || "").slice(0, 260)}`)
-    .join("\n");
+  const { brief, banned } = input;
+  const trendText = input.trends.slice(0, 10).map((t) => `- ${t.title} | ${t.source}`).join("\n");
+  const previousText = input.previous.slice(0, 25).map((p) => `- ${p.title || ""}`).join("\n");
   const rejectedText = (input.rejected || []).map((p) =>
     `- ${p.title} | ${p.prompt} | rejection: ${p.reason || "too similar"}`
   ).join("\n");
 
-  const categoryMap = Object.entries(CATEGORIES)
-    .map(([category, subs]) => `- ${category}: ${subs.join(", ")}`)
-    .join("\n");
-
   const instruction = `You are the creative director for Promptly Visual Trend Generator.
 
-Create ONE genuinely original, reusable visual prompt concept from the live trend signals.
+Create ONE genuinely original, reusable visual prompt concept that follows the CREATIVE BRIEF below exactly.
+
+CREATIVE BRIEF (mandatory; it was randomly chosen so that every concept differs from the previous ones):
+- Subject area: category "${brief.category}", subcategory "${brief.subcategory}". The concept must clearly belong to this subcategory.
+- Medium / look: ${brief.medium}. If it truly cannot fit the subject area, stay as close to it as possible.
+- Place or era anchor: ${brief.anchor}.
+- Mood: ${brief.mood}.
+- Color palette: ${brief.palette}.
+- Write the prompt as: ${brief.structure}.
+- Use the trend signals below only as loose inspiration. Ignore them if they do not fit the brief.
+
+BANNED WORDS: these are overused. They must NOT appear in the title, description or prompt: ${banned.join(", ")}.
 
 NOVELTY:
 - Do not copy or closely imitate an existing artwork, creator, campaign, prompt or composition.
@@ -149,11 +132,7 @@ NOVELTY:
 - If a rejected candidate is listed, make the new candidate materially different.
 
 CATEGORY:
-- You MUST choose exactly one category SLUG from the allowed category map below.
-- You MUST choose exactly one matching subcategory SLUG.
-- Return exact lowercase snake_case slugs, NOT display labels.
-- Example: category "photography", subcategory "street_photography".
-- Never invent a category or subcategory.
+- Return category "${brief.category}" and subcategory "${brief.subcategory}" exactly.
 
 REUSABLE VARIABLES:
 - The prompt MUST contain 2-6 meaningful reusable placeholders using exactly this syntax: {{variable_name}}.
@@ -167,9 +146,6 @@ REUSABLE VARIABLES:
 
 Return ONLY valid JSON with exactly these keys:
 title, prompt, description, category, subcategory, tags, variables, noveltyScore, noveltyReason.
-
-Allowed category map:
-${categoryMap}
 
 variables must be an array of objects:
 {
@@ -190,7 +166,7 @@ The prompt must be detailed enough for FLUX image generation and include subject
 CURRENT SIGNALS:
 ${trendText || "No live signals available; invent a fresh direction."}
 
-PREVIOUS PROMPTLY DRAFTS TO AVOID:
+TITLES OF RECENT DRAFTS (do not reuse their words or themes):
 ${previousText || "None"}
 
 RECENTLY REJECTED CANDIDATES:
@@ -235,15 +211,9 @@ ${rejectedText || "None"}`;
 
   if (!parsed.title || !parsed.prompt) throw new Error("Concept JSON is missing required fields");
 
-  let category = normalizeCategory(parsed.category);
-  const requestedSubcategory = String(parsed.subcategory || "").trim().toLowerCase();
-  const subcategoryOwners = Object.entries(CATEGORIES)
-    .filter(([, subs]) => subs.includes(requestedSubcategory))
-    .map(([owner]) => owner);
-  if (!CATEGORIES[category]?.includes(requestedSubcategory) && subcategoryOwners.length === 1) {
-    category = subcategoryOwners[0];
-  }
-  const subcategory = normalizeSubcategory(category, requestedSubcategory);
+  // The brief decides the taxonomy, not the model.
+  const category = brief.category;
+  const subcategory = brief.subcategory;
   const variables = normalizeVariables(parsed.variables);
 
   if (variables.length < 2) {
