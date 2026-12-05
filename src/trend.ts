@@ -1,13 +1,27 @@
-const NEWS_FEEDS = [
-  "https://news.google.com/rss/search?q=visual+design+trend+AI+image&hl=en-US&gl=US&ceid=US:en",
-  "https://news.google.com/rss/search?q=Instagram+visual+trend+photography+design&hl=en-US&gl=US&ceid=US:en",
-  "https://news.google.com/rss/search?q=AI+image+generation+creative+trend&hl=en-US&gl=US&ceid=US:en"
+const GENERAL_QUERIES = [
+  "visual design trend",
+  "photography trend",
+  "illustration trend",
+  "art direction trend",
+  "fashion editorial aesthetic",
+  "architecture design trend",
+  "creative color trend",
+  "contemporary art exhibition aesthetic",
+  "AI image creative trend"
 ];
+
+function feedUrl(query: string): string {
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`;
+}
+
+function randomSample<T>(items: T[], n: number): T[] {
+  return [...items].sort(() => Math.random() - 0.5).slice(0, n);
+}
 
 export type TrendSignal = { title: string; source: string; link: string; published?: string };
 
 function stripXml(value: string): string {
-  return value.replace(/<![CDATA[(.*?)]]>/gs, "$1").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+  return value.replace(/<!\[CDATA\[(.*?)\]\]>/gs, "$1").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
 }
 
 function extractItems(xml: string): TrendSignal[] {
@@ -21,8 +35,10 @@ function extractItems(xml: string): TrendSignal[] {
   }).filter((x) => x.title);
 }
 
-export async function researchTrends(): Promise<TrendSignal[]> {
-  const results = await Promise.all(NEWS_FEEDS.map(async (url) => {
+/** Fetches loose inspiration: one feed about the brief's subcategory plus a couple of random general feeds. */
+export async function researchTrends(topic: string): Promise<TrendSignal[]> {
+  const queries = [`${topic.replace(/_/g, " ")} trend`, ...randomSample(GENERAL_QUERIES, 2)];
+  const results = await Promise.all(queries.map(feedUrl).map(async (url) => {
     try {
       const response = await fetch(url, { headers: { "User-Agent": "PromptlyVisualAgent/1.0" }, signal: AbortSignal.timeout(10000) });
       if (!response.ok) return [];
