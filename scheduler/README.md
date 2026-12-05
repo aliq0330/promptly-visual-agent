@@ -13,6 +13,6 @@ It intentionally does not contain the GitHub token. Set it as a Cloudflare Worke
 1. Create a GitHub fine-grained token with access to this repository and Actions: Read and write.
 2. In the Cloudflare Worker, add the token as the secret `GITHUB_TOKEN`.
 3. Deploy this worker with Wrangler.
-4. The cron runs at minute 10 and 40 of every hour (UTC). Cloudflare Cron schedules are UTC.
+4. The cron runs every 5 minutes (UTC). Cloudflare Cron schedules are UTC.
 
 The worker dispatches the workflow on the `main` branch.
