@@ -3,7 +3,7 @@ name: Promptly Visual Trend Generator
 on:
   workflow_dispatch:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
 
 permissions:
   contents: read
