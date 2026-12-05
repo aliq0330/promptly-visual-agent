@@ -1,4 +1,4 @@
-import { researchTrends } from "./trend.js";
+import { creditLine, gatherInspiration, type Inspiration } from "./inspiration.js";
 import { generateImage } from "./image.js";
 import { generateCreativeConcept, renderPromptWithDefaults, type CreativeConcept } from "./llm.js";
 import { attachImage, createDraft, findDraftIdByTitle, listRecentPrompts } from "./promptly.js";
@@ -40,13 +40,14 @@ async function main() {
 
   const rejected: Array<{ title: string; prompt: string; reason: string }> = [];
   let concept: CreativeConcept | null = null;
+  let usedInspirations: Inspiration[] = [];
 
   for (let attempt = 1; attempt <= MAX_CONCEPT_ATTEMPTS; attempt++) {
     // A fresh random brief per attempt keeps every concept in a different corner of the taxonomy.
     const brief = pickBrief(previous);
-    const trends = await researchTrends(brief.subcategory);
+    const inspirations = await gatherInspiration(brief.subcategory);
     const candidate = await generateCreativeConcept({
-      trends,
+      inspirations,
       previous: previous.map((p) => ({ title: p.title, promptText: p.promptText })),
       rejected,
       brief,
@@ -73,6 +74,7 @@ async function main() {
 
     if (accepted) {
       concept = candidate;
+      usedInspirations = inspirations;
       break;
     }
 
@@ -94,7 +96,7 @@ async function main() {
 
   const report = await createDraft({
     title: concept.title,
-    description: concept.description,
+    description: (concept.description + creditLine(usedInspirations[(concept.inspirationIndex ?? 0) - 1])).slice(0, 5000),
     promptText: concept.prompt,
     contentType: "image",
     category: concept.category,
@@ -119,7 +121,8 @@ async function main() {
     noveltyScore: concept.noveltyScore,
     noveltyReason: concept.noveltyReason,
     category: concept.category,
-    subcategory: concept.subcategory
+    subcategory: concept.subcategory,
+    inspiration: concept.inspirationIndex ? usedInspirations[concept.inspirationIndex - 1]?.source : null
   }));
 }
 

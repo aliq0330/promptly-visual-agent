@@ -19,9 +19,12 @@ export type CreativeConcept = {
   variables: PromptVariable[];
   noveltyScore: number;
   noveltyReason: string;
+  /** 1-based index of the inspiration item that influenced the concept most, if any. */
+  inspirationIndex: number | null;
 };
 
 import type { Brief } from "./brief.js";
+import type { Inspiration } from "./inspiration.js";
 
 export const CATEGORIES: Record<string, string[]> = {
   "human_character": ["portrait","character","character_design","human","child","elderly","group","couple","fashion","beauty","makeup","hair","body_pose"],
@@ -91,7 +94,7 @@ export function renderPromptWithDefaults(prompt: string, variables: PromptVariab
 }
 
 export async function generateCreativeConcept(input: {
-  trends: Array<{ title: string; source: string; link: string }>;
+  inspirations: Inspiration[];
   previous: Array<{ title?: string; promptText?: string }>;
   rejected?: Array<{ title: string; prompt: string; reason?: string }>;
   brief: Brief;
@@ -102,7 +105,9 @@ export async function generateCreativeConcept(input: {
   if (!account || !token) throw new Error("Cloudflare credentials are missing");
 
   const { brief, banned } = input;
-  const trendText = input.trends.slice(0, 10).map((t) => `- ${t.title} | ${t.source}`).join("\n");
+  const inspirationText = input.inspirations
+    .map((item, i) => `[${i + 1}] (${item.kind}, ${item.source}${item.author ? ` @${item.author}` : ""}) ${item.text.replace(/\s+/g, " ")}`)
+    .join("\n");
   const previousText = input.previous.slice(0, 25).map((p) => `- ${p.title || ""}`).join("\n");
   const rejectedText = (input.rejected || []).map((p) =>
     `- ${p.title} | ${p.prompt} | rejection: ${p.reason || "too similar"}`
@@ -119,7 +124,8 @@ CREATIVE BRIEF (mandatory; it was randomly chosen so that every concept differs 
 - Mood: ${brief.mood}.
 - Color palette: ${brief.palette}.
 - Write the prompt as: ${brief.structure}.
-- Use the trend signals below only as loose inspiration. Ignore them if they do not fit the brief.
+- Use the numbered INSPIRATION items below only as loose input. First work out what makes the strongest items compelling (the underlying idea, mood or visual mechanic, never the wording), then reinterpret that idea inside the brief.
+- Never copy or paraphrase an inspiration item closely. Never depict real, identifiable people, brands or logos. Ignore political, violent or sensitive items.
 
 BANNED WORDS: these are overused. They must NOT appear in the title, description or prompt: ${banned.join(", ")}.
 
@@ -145,7 +151,7 @@ REUSABLE VARIABLES:
 - The final prompt with all default values substituted must still be a strong FLUX image prompt.
 
 Return ONLY valid JSON with exactly these keys:
-title, prompt, description, category, subcategory, tags, variables, noveltyScore, noveltyReason.
+title, prompt, description, category, subcategory, tags, variables, noveltyScore, noveltyReason, inspirationIndex.
 
 variables must be an array of objects:
 {
@@ -160,11 +166,12 @@ variables must be an array of objects:
 tags must be an array of 3-7 short strings.
 noveltyScore must be an integer 0-100.
 noveltyReason must briefly identify why this concept is distinct.
+inspirationIndex must be the number of the single INSPIRATION item that influenced the concept most, or null if none did.
 
 The prompt must be detailed enough for FLUX image generation and include subject, composition, camera/lens, lighting, materials, environment, color direction and realism/style cues.
 
-CURRENT SIGNALS:
-${trendText || "No live signals available; invent a fresh direction."}
+INSPIRATION:
+${inspirationText || "No inspiration available; invent a fresh direction from the brief alone."}
 
 TITLES OF RECENT DRAFTS (do not reuse their words or themes):
 ${previousText || "None"}
@@ -236,6 +243,9 @@ ${rejectedText || "None"}`;
     tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).slice(0, 7) : ["visual-trend", "promptly-agent"],
     variables,
     noveltyScore: Math.max(0, Math.min(100, Number(parsed.noveltyScore) || 0)),
-    noveltyReason: String(parsed.noveltyReason || "").slice(0, 500)
+    noveltyReason: String(parsed.noveltyReason || "").slice(0, 500),
+    inspirationIndex: Number.isInteger(Number(parsed.inspirationIndex)) && Number(parsed.inspirationIndex) >= 1 && Number(parsed.inspirationIndex) <= input.inspirations.length
+      ? Number(parsed.inspirationIndex)
+      : null
   };
 }
