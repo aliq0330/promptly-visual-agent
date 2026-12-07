@@ -124,7 +124,6 @@ CREATIVE BRIEF (mandatory; it was randomly chosen so that every concept differs 
 - Mood: ${brief.mood}.
 - Color palette: ${brief.palette}.
 - Write the prompt as: ${brief.structure}.
-- INSPIRATION items of kind "popular" are prompts the Promptly community loves most. Work out WHY they work (the personalization hook, the format, the reusable variable mechanic, the emotional pull) and apply that principle to a new subject; never reuse their subject, wording or composition.
 - Use the numbered INSPIRATION items below only as loose input. First work out what makes the strongest items compelling (the underlying idea, mood or visual mechanic, never the wording), then reinterpret that idea inside the brief.
 - Never copy or paraphrase an inspiration item closely. Never depict real, identifiable people, brands or logos. Ignore political, violent or sensitive items.
 
