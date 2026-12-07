@@ -4,9 +4,13 @@
       "name": "cloudflare-workers-ai",
       "enabled": true,
       "model": "@cf/black-forest-labs/flux-1-schnell"
-    },
-    { "name": "pollinations", "enabled": true }
+    }
   ],
-  "trendResearch": { "provider": "llm", "avoidRepeats": true },
+  "promptTranslation": { "provider": "cloudflare-workers-ai", "model": "@cf/google/gemma-4-26b-a4b-it" },
+  "painter": {
+    "pendingTag": "gorsel-bekliyor",
+    "skipTag": "referans-gerekli",
+    "maxImagesPerRun": 3
+  },
   "output": { "promptlyStatus": "draft", "autoPublish": false }
 }

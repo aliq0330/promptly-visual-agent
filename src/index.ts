@@ -1,129 +1,71 @@
-import { creditLine, gatherInspiration, type Inspiration } from "./inspiration.js";
 import { generateImage } from "./image.js";
-import { generateCreativeConcept, renderPromptWithDefaults, type CreativeConcept } from "./llm.js";
-import { attachImage, createDraft, findDraftIdByTitle, listRecentPrompts } from "./promptly.js";
-import { bannedWords, findBannedWord, pickBrief } from "./brief.js";
+import { toImagePrompt } from "./llm.js";
+import { attachImage, getDraft, listDraftSummaries, PromptlyError, replaceTags, type Draft } from "./promptly.js";
+import { renderPrompt } from "./render.js";
 
-const NOVELTY_THRESHOLD = 78;
-const MAX_CONCEPT_ATTEMPTS = 3;
+/** ChatGPT marks a draft with this tag when its prompt is ready and still needs an image. */
+const PENDING_TAG = "gorsel-bekliyor";
+/** Drafts that need the user's own reference photo cannot be painted automatically. */
+const SKIP_TAG = "referans-gerekli";
+/** Images generated per run. Pending drafts beyond this wait for the next run. */
+const MAX_PER_RUN = 3;
+/** How many of the newest drafts are inspected per run (one request each). */
+const SCAN_LIMIT = 20;
 
-function normalize(text: string): Set<string> {
-  return new Set(
-    text.toLowerCase()
-      .replace(/[^a-z0-9çğıöşüâîû]+/gi, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 4)
-  );
+async function findPending(): Promise<Draft[]> {
+  const summaries = (await listDraftSummaries(SCAN_LIMIT)).filter((s) => s.contentType === "image");
+  const pending: Draft[] = [];
+  for (const summary of summaries) {
+    const draft = await getDraft(summary.id);
+    if (draft.tags.includes(PENDING_TAG) && !draft.tags.includes(SKIP_TAG)) pending.push(draft);
+  }
+  // Oldest first so nothing waits forever.
+  return pending.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
-function lexicalSimilarity(a: string, b: string): number {
-  const aa = normalize(a);
-  const bb = normalize(b);
-  if (!aa.size || !bb.size) return 0;
-  let intersection = 0;
-  for (const word of aa) if (bb.has(word)) intersection++;
-  return intersection / Math.max(1, Math.min(aa.size, bb.size));
+/** Removes the pending tag. The draft may have changed since it was read (attaching an image touches it), so retry on 409. */
+async function markPainted(id: string): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const draft = await getDraft(id);
+    try {
+      await replaceTags(id, draft.tags.filter((t) => t !== PENDING_TAG), draft.updatedAt);
+      return;
+    } catch (error) {
+      if (!(error instanceof PromptlyError) || error.status !== 409 || attempt === 3) throw error;
+    }
+  }
 }
 
-function localSimilarity(candidate: CreativeConcept, previous: Array<{ title?: string; promptText?: string }>): number {
-  const candidateText = `${candidate.title} ${candidate.prompt}`;
-  return previous.reduce((max, p) => {
-    const previousText = `${p.title || ""} ${p.promptText || ""}`;
-    return Math.max(max, lexicalSimilarity(candidateText, previousText));
-  }, 0);
+async function paint(draft: Draft): Promise<void> {
+  const { text, undefinedTokens } = renderPrompt(draft.promptText, draft.variableDetails);
+  if (undefinedTokens.length) console.warn(`Draft ${draft.id} has undefined variables: ${undefinedTokens.join(", ")}`);
+  if (text.length < 20) throw new Error("Prompt is too short to paint");
+
+  const imagePrompt = await toImagePrompt(text);
+  const image = await generateImage(imagePrompt);
+  await attachImage(draft.id, image, `promptly_painter_${draft.id}`, draft.title);
+  await markPainted(draft.id);
+
+  console.log(JSON.stringify({ painted: true, id: draft.id, title: draft.title, imagePrompt: imagePrompt.slice(0, 300) }));
 }
 
 async function main() {
-  const previous = await listRecentPrompts();
-  const banned = bannedWords(previous);
-  console.log(JSON.stringify({ previousCount: previous.length, banned }));
+  const pending = await findPending();
+  const batch = pending.slice(0, MAX_PER_RUN);
+  console.log(JSON.stringify({ pending: pending.length, thisRun: batch.length }));
 
-  const rejected: Array<{ title: string; prompt: string; reason: string }> = [];
-  let concept: CreativeConcept | null = null;
-  let usedInspirations: Inspiration[] = [];
-
-  for (let attempt = 1; attempt <= MAX_CONCEPT_ATTEMPTS; attempt++) {
-    // A fresh random brief per attempt keeps every concept in a different corner of the taxonomy.
-    const brief = pickBrief(previous);
-    const inspirations = await gatherInspiration(brief.subcategory);
-    const candidate = await generateCreativeConcept({
-      inspirations,
-      previous: previous.map((p) => ({ title: p.title, promptText: p.promptText })),
-      rejected,
-      brief,
-      banned
-    });
-
-    const similarity = localSimilarity(candidate, previous);
-    const titleDuplicate = previous.some(
-      (p) => (p.title || "").trim().toLowerCase() === candidate.title.trim().toLowerCase()
-    );
-    const bannedHit = findBannedWord(`${candidate.title} ${candidate.description} ${candidate.prompt}`, banned);
-    const similarityScore = Math.round(similarity * 100);
-    const accepted = !titleDuplicate && !bannedHit && candidate.noveltyScore >= NOVELTY_THRESHOLD && similarityScore < 55;
-
-    console.log(JSON.stringify({
-      attempt,
-      brief: { category: brief.category, subcategory: brief.subcategory, medium: brief.medium, anchor: brief.anchor },
-      bannedHit,
-      title: candidate.title,
-      modelNovelty: candidate.noveltyScore,
-      localSimilarity: similarityScore,
-      accepted
-    }));
-
-    if (accepted) {
-      concept = candidate;
-      usedInspirations = inspirations;
-      break;
+  let failed = 0;
+  for (const draft of batch) {
+    try {
+      await paint(draft);
+    } catch (error) {
+      failed++;
+      console.error(`Could not paint "${draft.title}" (${draft.id}): ${error instanceof Error ? error.message : error}`);
     }
-
-    rejected.push({
-      title: candidate.title,
-      prompt: candidate.prompt.slice(0, 800),
-      reason: titleDuplicate
-        ? "duplicate title"
-        : bannedHit
-          ? `contains banned word "${bannedHit}"`
-          : `novelty=${candidate.noveltyScore}, localSimilarity=${similarityScore}`
-    });
   }
 
-  if (!concept) {
-    console.log("No sufficiently novel concept found after retries; skipping image generation.");
-    return;
-  }
-
-  const report = await createDraft({
-    title: concept.title,
-    description: (concept.description + creditLine(usedInspirations[(concept.inspirationIndex ?? 0) - 1])).slice(0, 5000),
-    promptText: concept.prompt,
-    contentType: "image",
-    category: concept.category,
-    subcategory: concept.subcategory,
-    tools: [],
-    tags: concept.tags,
-    variables: concept.variables
-  });
-
-  const reportId = (report?.items || []).find((item: any) => item?.id)?.id;
-  const promptId = reportId || await findDraftIdByTitle(concept.title);
-
-  const imagePrompt = renderPromptWithDefaults(concept.prompt, concept.variables);
-  const image = await generateImage(imagePrompt);
-  const generationId = `promptly_visual_trend_${new Date().toISOString().replace(/[:.]/g, "-")}`;
-  await attachImage(promptId, image, generationId, concept.title);
-
-  console.log(JSON.stringify({
-    ok: true,
-    title: concept.title,
-    promptId,
-    noveltyScore: concept.noveltyScore,
-    noveltyReason: concept.noveltyReason,
-    category: concept.category,
-    subcategory: concept.subcategory,
-    inspiration: concept.inspirationIndex ? usedInspirations[concept.inspirationIndex - 1]?.source : null
-  }));
+  console.log(JSON.stringify({ ok: failed === 0, painted: batch.length - failed, failed, waiting: pending.length - batch.length }));
+  if (failed > 0) process.exit(1);
 }
 
 main().catch((error) => {
