@@ -2,12 +2,13 @@ import { researchTrends } from "./trend.js";
 
 /**
  * Inspiration items come from outside sources. They are only used as loose input for the model:
+ * - popular:   a community-favorite prompt from outside Promptly (Civitai, GitHub prompt libraries, X; credited when used)
  * - post:      a popular post or article (credited when the model says it used it)
  * - theme:     what people currently talk or search about (topics, not styles)
  * - reference: a visual or prompt-writing reference
  */
 export type Inspiration = {
-  kind: "post" | "theme" | "reference";
+  kind: "popular" | "post" | "theme" | "reference";
   source: string;
   author?: string;
   url?: string;
@@ -19,8 +20,8 @@ type SourceFn = (topic: string) => Promise<Inspiration[]>;
 
 const UA = "PromptlyVisualAgent/1.0";
 
-async function getText(url: string): Promise<string> {
-  const response = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(12000) });
+async function getText(url: string, timeoutMs = 12000): Promise<string> {
+  const response = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`${url} -> ${response.status}`);
   return response.text();
 }
@@ -41,6 +42,129 @@ function plain(value: string): string {
 
 const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
 const shuffle = <T>(items: T[]): T[] => [...items].sort(() => Math.random() - 0.5);
+
+// ---- popular prompts (outside Promptly) ------------------------------------
+
+/** Sexual, violent or political material is dropped before it can reach the model. */
+const UNSAFE = /\b(nude|naked|nsfw|porn\w*|erotic\w*|sexy|sexual\w*|lingerie|underwear|topless|nipples?|breasts?|boobs?|cleavage|thong|seductive|fetish|hentai|loli\w*|shota|undress\w*|bdsm|genital\w*|orgasm|bikini|barely dressed|gore|bloody|corpse|suicide|rape|terroris\w*|nazi|swastika|trump|biden|putin|election)\b/i;
+
+function isSafe(text: string): boolean {
+  return !UNSAFE.test(text);
+}
+
+/** Keeps mostly-English prompt text of a useful length; strips LoRA tags and Raycast placeholders. */
+function cleanPrompt(raw: string): string {
+  const text = raw
+    .replace(/<lora:[^>]*>/gi, " ")
+    .replace(/\{argument name="[^"]*" default="([^"]*)"\}/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  const ascii = text.replace(/[^\x00-\x7F]/g, "").length;
+  return text.length >= 40 && ascii / text.length > 0.8 ? text.slice(0, 300) : "";
+}
+
+// Civitai: most-reacted images of the week/month that expose their generation prompt.
+const civitaiPrompts: SourceFn = async () => {
+  const period = pick(["Week", "Month"]);
+  const data = await getJson(`https://civitai.com/api/v1/images?limit=100&sort=Most%20Reactions&period=${period}&withMeta=true&nsfw=None`);
+  return (data.items || [])
+    .filter((i: any) => i.nsfwLevel === "None" && typeof i.meta?.prompt === "string")
+    .map((i: any): Inspiration => {
+      const st = i.stats || {};
+      return {
+        kind: "popular",
+        source: "Civitai",
+        author: i.username,
+        url: `https://civitai.com/images/${i.id}`,
+        text: cleanPrompt(i.meta.prompt),
+        score: (st.likeCount || 0) + (st.heartCount || 0) + (st.laughCount || 0)
+      };
+    })
+    .filter((i: Inspiration) => i.text && isSafe(i.text))
+    .sort((a: Inspiration, b: Inspiration) => b.score - a.score)
+    .slice(0, 25);
+};
+
+// GitHub: star-ranked prompt libraries. Both READMEs put each prompt in a fenced block after a "Prompt" label.
+const PROMPT_REPOS = [
+  "YouMind-OpenLab/awesome-nano-banana-pro-prompts",
+  "Evolink-AI/awesome-gpt-image-2-API-Prompts"
+];
+const readmeCache = new Map<string, string>();
+
+export function parsePromptReadme(markdown: string, repo: string): Inspiration[] {
+  const out: Inspiration[] = [];
+  let title = "";
+  let author: string | undefined;
+  let link: string | undefined;
+  let labelled = false;
+  let block: string[] | null = null;
+
+  for (const line of markdown.split("\n")) {
+    const trimmed = line.trim();
+    if (block) {
+      if (trimmed.startsWith("```")) {
+        const text = cleanPrompt(block.join(" "));
+        if (labelled && text && isSafe(`${title} ${text}`)) {
+          out.push({ kind: "popular", source: `GitHub ${repo}`, author, url: link || `https://github.com/${repo}`, text: `${title}. ${text}`.slice(0, 320), score: 0 });
+        }
+        block = null;
+        labelled = false;
+      } else {
+        block.push(trimmed);
+      }
+      continue;
+    }
+    const heading = trimmed.match(/^###\s+(.*)$/);
+    if (heading) {
+      const raw = heading[1];
+      author = raw.match(/by \[@([\w.]+)\]/)?.[1];
+      link = raw.match(/\]\((https?:[^)\s]+)\)/)?.[1];
+      title = raw.replace(/\(by .*\)\s*$/i, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^(No\.|Case)\s*\d+:\s*/i, "").trim();
+      labelled = false;
+      continue;
+    }
+    if (/^(#{3,5}\s.*prompt|\*\*prompt:?\*\*)/i.test(trimmed)) { labelled = true; continue; }
+    if (trimmed.startsWith("```")) block = [];
+  }
+  return out;
+}
+
+const githubPrompts: SourceFn = async () => {
+  const repo = pick(PROMPT_REPOS);
+  let markdown = readmeCache.get(repo);
+  if (!markdown) {
+    markdown = await getText(`https://raw.githubusercontent.com/${repo}/HEAD/README.md`, 30000);
+    readmeCache.set(repo, markdown);
+  }
+  return parsePromptReadme(markdown, repo);
+};
+
+// X: Google News indexes public posts; `site:x.com` plus Midjourney-style flags finds posts that contain a prompt.
+const X_QUERIES = [
+  "site:x.com midjourney prompt when:7d",
+  'site:x.com ("sref" OR "--ar") prompt when:14d',
+  'site:x.com "prompt:" image when:7d',
+  "site:x.com nano banana prompt when:14d",
+  "site:x.com gpt image prompt when:14d"
+];
+const PROMPT_LIKE = /\bprompt\b\s*[:：]|--ar\b|--sref|--v \d|--stylize|\bsref\b|promptshare|\[prompt\]/i;
+
+const xPrompts: SourceFn = async () => {
+  const query = pick(X_QUERIES);
+  const xml = await getText(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`);
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)]
+    .map((m): Inspiration => ({
+      kind: "popular",
+      source: "X (via Google News)",
+      url: plain(m[1].match(/<link>([\s\S]*?)<\/link>/i)?.[1] || ""),
+      text: cleanPrompt(plain(m[1].match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "").replace(/\s+-\s+X$/, "")),
+      score: 0
+    }))
+    // Posts that are mostly links, hashtags or @mentions carry no usable prompt text.
+    .filter((i) => i.text.replace(/https?:\/\/\S+|#\w+|@\w+/g, "").trim().length >= 70)
+    .filter((i) => PROMPT_LIKE.test(i.text) && isSafe(i.text));
+};
 
 // ---- posts ----------------------------------------------------------------
 
@@ -135,6 +259,7 @@ const hfPrompts: SourceFn = async () => {
 // ---- selection ------------------------------------------------------------
 
 const GROUPS: Array<{ name: string; sources: Array<[string, SourceFn]>; take: number; byScore: boolean }> = [
+  { name: "popular", sources: [["civitai", civitaiPrompts], ["githubPrompts", githubPrompts], ["xPrompts", xPrompts]], take: 4, byScore: false },
   { name: "post", sources: [["devto", devto]], take: 4, byScore: true },
   { name: "theme", sources: [["wikipediaTop", wikipediaTop], ["googleTrends", googleTrends], ["googleNews", googleNews]], take: 6, byScore: false },
   { name: "reference", sources: [["wikimediaPotd", wikimediaPotd], ["hfPrompts", hfPrompts]], take: 3, byScore: false }
