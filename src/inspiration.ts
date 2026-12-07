@@ -1,13 +1,15 @@
+import { baseUrl } from "./promptly.js";
 import { researchTrends } from "./trend.js";
 
 /**
  * Inspiration items come from outside sources. They are only used as loose input for the model:
+ * - popular:   a community-favorite prompt from the Promptly library (credited when used)
  * - post:      a popular post or article (credited when the model says it used it)
  * - theme:     what people currently talk or search about (topics, not styles)
  * - reference: a visual or prompt-writing reference
  */
 export type Inspiration = {
-  kind: "post" | "theme" | "reference";
+  kind: "popular" | "post" | "theme" | "reference";
   source: string;
   author?: string;
   url?: string;
@@ -41,6 +43,30 @@ function plain(value: string): string {
 
 const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
 const shuffle = <T>(items: T[]): T[] => [...items].sort(() => Math.random() - 0.5);
+
+// ---- popular prompts ------------------------------------------------------
+
+/** Minimum engagement for a Promptly prompt to count as popular; filters out the agent's own unrated drafts. */
+const MIN_POPULARITY = 3;
+
+const promptlyPopular: SourceFn = async () => {
+  // Short windows (week/month) are dominated by the agent's own fresh drafts, so only long windows are used.
+  const period = pick(["all", "year"]);
+  const data = await getJson(`${baseUrl()}/api/v1/prompts/popular?limit=40&content_type=image&by=likes&period=${period}`);
+  return (data.items || [])
+    .map((p: any): Inspiration => {
+      const stats = p.stats || {};
+      return {
+        kind: "popular",
+        source: "Promptly popular prompts",
+        author: p.author?.username,
+        url: p.url,
+        text: `${p.title}. ${String(p.promptPreview || p.description || "").replace(/\s+/g, " ")}`.slice(0, 320),
+        score: (stats.likes || 0) + (stats.saves || 0) * 2 + (stats.copies || 0) * 3
+      };
+    })
+    .filter((p: Inspiration) => p.score >= MIN_POPULARITY && p.text.length > 30);
+};
 
 // ---- posts ----------------------------------------------------------------
 
@@ -135,6 +161,7 @@ const hfPrompts: SourceFn = async () => {
 // ---- selection ------------------------------------------------------------
 
 const GROUPS: Array<{ name: string; sources: Array<[string, SourceFn]>; take: number; byScore: boolean }> = [
+  { name: "popular", sources: [["promptlyPopular", promptlyPopular]], take: 3, byScore: false },
   { name: "post", sources: [["devto", devto]], take: 4, byScore: true },
   { name: "theme", sources: [["wikipediaTop", wikipediaTop], ["googleTrends", googleTrends], ["googleNews", googleNews]], take: 6, byScore: false },
   { name: "reference", sources: [["wikimediaPotd", wikimediaPotd], ["hfPrompts", hfPrompts]], take: 3, byScore: false }

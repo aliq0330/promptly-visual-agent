@@ -4,7 +4,7 @@ Promptly'nin ana reposundan ayrı çalışan otomatik Visual Trend Generator.
 
 ## Akış
 
-GitHub Actions → güncel görsel trend sinyalleri → Cloudflare AI ile özgün konsept → FLUX.1 Schnell görseli → Promptly özel taslağı + görsel eki.
+GitHub Actions → güncel görsel trend sinyalleri + Promptly'nin popüler promptları → Cloudflare AI ile özgün konsept → FLUX.1 Schnell görseli → Promptly özel taslağı + görsel eki.
 
 ## Güvenlik
 
@@ -19,7 +19,8 @@ Her 30 dakikada bir (`*/30 * * * *`). İki tetikleyici vardır: GitHub Actions `
 
 ## Sağlayıcılar
 
-- Trend sinyalleri: Google News RSS
+- Popüler prompt araştırması: Promptly herkese açık `prompts/popular` endpoint'i (anahtar gerekmez). Beğeni/kayıt/kopya skoru en az 3 olan görsel promptlar arasından rastgele 3 tanesi seçilir. Model bunları kopyalamaz, neden sevildiklerini (format, kişiselleştirme, değişken mantığı) yeni bir konsepte uygular; kullanıldığında açıklamaya kaynak kredisi eklenir. Yalnızca `all`/`year` dönemleri kullanılır, çünkü kısa dönemler ajanın kendi taslaklarıyla dolar.
+- Trend sinyalleri: Google News RSS, Google Trends, Wikipedia, dev.to, Wikimedia, Hugging Face
 - Konsept üretimi: Cloudflare Workers AI, Llama 3.2 3B
 - Görsel üretimi: Cloudflare Workers AI, FLUX.1 Schnell
 - Draft + görsel depolama: Promptly API / media-upload
