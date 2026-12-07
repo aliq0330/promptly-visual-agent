@@ -1,39 +1,65 @@
-# Promptly Visual Agent
+# Promptly Visual Agent (Image Painter)
 
-Promptly'nin ana reposundan ayrı çalışan otomatik Visual Trend Generator.
+Promptly'nin ana reposundan ayrı çalışan otomatik **görsel üretici**. Prompt'u kendisi yazmaz; ChatGPT'nin Promptly'ye kaydettiği hazır prompt taslaklarına görsel üretip ekler.
+
+## Rol dağılımı
+
+| Kim | Ne yapar |
+|---|---|
+| **ChatGPT** (`chatgpt/promptly-trend-prompt-skill.md`) | Trend araştırması yapar, özgün Türkçe prompt şablonu yazar, değişkenleriyle birlikte Promptly'ye **özel taslak** olarak kaydeder. Görsel üretmez. |
+| **Bu repo** (GitHub Actions + Cloudflare) | Taslağı bulur, değişkenleri varsayılan değerleriyle doldurur, FLUX ile görseli üretir ve taslağa ekler. |
 
 ## Akış
 
-GitHub Actions → güncel görsel trend sinyalleri + dışarıdaki popüler promptlar → Cloudflare AI ile özgün konsept → FLUX.1 Schnell görseli → Promptly özel taslağı + görsel eki.
+1. ChatGPT taslağı kaydederken etiketlerine **`gorsel-bekliyor`** ekler.
+2. Her 30 dakikada bir workflow çalışır ve son 20 özel taslağı kontrol eder.
+3. `gorsel-bekliyor` etiketli, görsel türündeki taslaklar bulunur (en eski önce, çalışma başına en fazla 3).
+4. Prompt'taki `{değişken}` ve `{{değişken}}` tokenları varsayılan değerleriyle doldurulur (Türkçe harfli adlar dahil).
+5. Dolu Türkçe prompt Cloudflare Workers AI (Gemma) ile İngilizceye çevrilir; FLUX İngilizceyi çok daha iyi izler. Çeviri başarısız olursa özgün metin kullanılır.
+6. FLUX.1 Schnell görseli üretir.
+7. Görsel taslağa eklenir ve **`gorsel-bekliyor` etiketi kaldırılır**. Bu, taslağın tamamlandığının işaretidir; aynı taslağa ikinci kez görsel üretilmez.
+
+Bekleyen taslak yoksa çalışma hiçbir şey yapmadan başarıyla biter.
+
+## Etiket sözleşmesi
+
+| Etiket | Anlamı |
+|---|---|
+| `gorsel-bekliyor` | Prompt hazır, görsel üretilecek. Etiket yoksa ajan taslağa dokunmaz. |
+| `referans-gerekli` | Kullanıcının kendi fotoğrafı gerekir. Ajan bu taslağı atlar, görseli kullanıcı üretir. |
+
+Senin elle oluşturduğun taslaklar etiketsiz olduğu için asla otomatik çizilmez.
 
 ## Güvenlik
 
-- Promptly API key yalnız GitHub Actions secret olarak kullanılır.
-- Cloudflare API token ve account ID yalnız GitHub Actions secret olarak kullanılır.
-- Otomatik yayınlama yoktur; oluşturulan içerik private draft olarak kalır.
+- Otomatik yayınlama yoktur; her şey özel taslak olarak kalır.
+- Promptly API key ve Cloudflare bilgileri yalnız GitHub Actions secret olarak kullanılır.
 - Ana Promptly uygulama reposuna kod yazılmaz.
 
 ## Zamanlama
 
-Her 30 dakikada bir (`*/30 * * * *`). İki tetikleyici vardır: GitHub Actions `schedule` ve `scheduler/` altındaki Cloudflare Worker (`workflow_dispatch`). GitHub zamanlanmış workflow'ları yük altında geciktirebilir veya atlayabilir; bu yüzden Worker asıl güvenilir tetikleyicidir. `concurrency` ayarı aynı anda tek çalıştırma sağlar. Ayrıca GitHub Actions içinden manuel çalıştırılabilir.
+Her 30 dakikada bir (`*/30 * * * *`). İki tetikleyici vardır: GitHub Actions `schedule` ve `scheduler/` altındaki Cloudflare Worker (`workflow_dispatch`). GitHub zamanlanmış workflow'ları yük altında geciktirebilir veya atlayabilir; bu yüzden Worker asıl güvenilir tetikleyicidir. `concurrency` ayarı aynı anda tek çalıştırma sağlar. Worker workflow'u dosya adıyla çağırdığı için `visual-trend-generator.yml` yeniden adlandırılmamalıdır.
+
+## Hata durumları
+
+- Görsel üretimi veya ekleme başarısız olursa etiket kalır, bir sonraki çalışmada yeniden denenir ve çalışma hata ile biter.
+- Görsel eklendi ama etiket kaldırılamadıysa çalışma hata verir; taslak tekrar çizilebilir. Loglardan fark edilir.
+- `409` çakışmasında (taslak bu arada değiştiyse) etiket güncellemesi 3 kez yeniden denenir.
 
 ## Sağlayıcılar
 
-- Popüler prompt araştırması (her çalışmada bu üç kaynaktan biri rastgele seçilir, 4 prompt alınır):
-  - **Civitai**: haftanın/ayın en çok tepki alan görselleri ve prompt'ları (tepki sayısı ile sıralı).
-  - **GitHub prompt kütüphaneleri**: `YouMind-OpenLab/awesome-nano-banana-pro-prompts`, `Evolink-AI/awesome-gpt-image-2-API-Prompts` (README'den ayrıştırılır; Evolink'te X yazarı ve tweet linki de gelir).
-  - **X**: Google News RSS üzerinden `site:x.com` + Midjourney bayrakları (`--sref`, `--ar`, `prompt:`) ile son günlerin paylaşımları.
-  - Cinsel, şiddet ve siyasi içerik anahtar kelime filtresiyle elenir. Model bu prompt'ları kopyalamaz, neden sevildiklerini yeni bir konsepte uygular; kullanılan kaynak açıklamaya kredi olarak eklenir.
-  - Promptly'nin kendi kütüphanesi bilerek kaynak olarak kullanılmaz (ajanın kendi çıktısını okumasını önlemek için).
-- Trend sinyalleri: Google News RSS, Google Trends, Wikipedia, dev.to, Wikimedia, Hugging Face
-- Konsept üretimi: Cloudflare Workers AI, Llama 3.2 3B
 - Görsel üretimi: Cloudflare Workers AI, FLUX.1 Schnell
-- Draft + görsel depolama: Promptly API / media-upload
+- Prompt çevirisi: Cloudflare Workers AI, Gemma
+- Taslak okuma/yazma ve görsel depolama: Promptly API (`/me/prompts`, `media-upload`)
 
 ## GitHub Secrets
 
-- PROMPTLY_API_KEY
+- PROMPTLY_API_KEY (okuma ve yazma izni)
 - CLOUDFLARE_API_TOKEN
 - CLOUDFLARE_ACCOUNT_ID
 
 Secret değerlerini repoya commit etmeyin.
+
+## Not
+
+Önceden bu repo trend araştırmasını ve konsept yazımını kendisi yapıyordu (Civitai, GitHub, X, Google News kaynakları). Bu iş ChatGPT'ye taşındı. Eski kod git geçmişinde duruyor (PR #5, commit `c202215`).

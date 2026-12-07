@@ -1,6 +1,6 @@
 const DEFAULT_BASE = "https://xqxybhjcyrvaroknucdq.supabase.co/functions/v1";
 
-function baseUrl() {
+export function baseUrl() {
   return (process.env.PROMPTLY_API_BASE_URL || DEFAULT_BASE).replace(/\/$/, "");
 }
 
@@ -10,63 +10,62 @@ function headers() {
   return { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
 }
 
-type PromptDraft = {
-  title: string;
-  description: string;
-  promptText: string;
-  contentType: "image";
-  category: string;
-  subcategory: string;
-  tools: string[];
-  tags: string[];
-  variables: Array<{
-    name: string;
-    defaultValue: string;
-    description: string | null;
-    type: "text" | "select" | "multi_select" | "number" | "slider" | "toggle";
-    options: Array<{ label: string; value: string }>;
-    config: Record<string, unknown>;
-  }>;
+export class PromptlyError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export type VariableDetail = {
+  name: string;
+  defaultValue: string;
+  type: string;
+  options: string[];
 };
 
-export async function listDrafts(limit = 50, status: "draft" | "published" = "draft"): Promise<any[]> {
-  const response = await fetch(`${baseUrl()}/api/v1/me/prompts?status=${status}&limit=${limit}`, { headers: headers(), signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`Promptly list ${status} prompts failed: ${response.status} ${await response.text()}`);
-  const data = await response.json() as { items?: any[] };
-  return data.items || [];
-}
+export type Draft = {
+  id: string;
+  title: string;
+  promptText: string;
+  contentType: string;
+  status: string;
+  tags: string[];
+  variableDetails: VariableDetail[];
+  undefinedVariables: string[];
+  createdAt: string;
+  updatedAt: string;
+};
 
-/** Drafts and published prompts, newest first. Created items can show up as "published" (private), so both are needed. */
-export async function listRecentPrompts(limit = 50): Promise<any[]> {
-  const all: any[] = [];
-  for (const status of ["draft", "published"] as const) {
-    try {
-      all.push(...await listDrafts(limit, status));
-    } catch (error) {
-      console.warn(`Could not list ${status} prompts: ${error instanceof Error ? error.message : error}`);
-    }
-  }
-  const seen = new Set<string>();
-  return all
-    .filter((p) => !p?.id || (!seen.has(p.id) && seen.add(p.id)))
-    .sort((a, b) => String(b?.createdAt || "").localeCompare(String(a?.createdAt || "")));
-}
+export type DraftSummary = { id: string; title: string; contentType: string; createdAt: string };
 
-export async function createDraft(draft: PromptDraft): Promise<any> {
-  const body = {
-    format: "promptly.prompts",
-    schemaVersion: 1,
-    exportedAt: new Date().toISOString(),
-    items: [draft]
-  };
-  const response = await fetch(`${baseUrl()}/api/v1/me/prompts`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(20000)
-  });
-  if (!response.ok) throw new Error(`Promptly draft creation failed: ${response.status} ${await response.text()}`);
+async function request(path: string, init?: RequestInit): Promise<any> {
+  const response = await fetch(`${baseUrl()}${path}`, { ...init, headers: { ...headers(), ...(init?.headers || {}) }, signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new PromptlyError(`Promptly ${init?.method || "GET"} ${path} failed: ${response.status} ${await response.text()}`, response.status);
   return response.json();
+}
+
+/** Newest private drafts first. The list carries no tags or text; use getDraft for those. */
+export async function listDraftSummaries(limit = 30): Promise<DraftSummary[]> {
+  const data = await request(`/api/v1/me/prompts?status=draft&limit=${limit}`);
+  return (data.items || []) as DraftSummary[];
+}
+
+export async function getDraft(id: string): Promise<Draft> {
+  const data = await request(`/api/v1/me/prompts/${id}`);
+  return {
+    ...data,
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    variableDetails: Array.isArray(data.variableDetails) ? data.variableDetails : [],
+    undefinedVariables: Array.isArray(data.undefinedVariables) ? data.undefinedVariables : []
+  } as Draft;
+}
+
+/** Replaces the whole tag list. Answers 409 when the draft changed since `expectedUpdatedAt`. */
+export async function replaceTags(id: string, tags: string[], expectedUpdatedAt: string): Promise<void> {
+  await request(`/api/v1/me/prompts/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ expectedUpdatedAt, changes: { tags } })
+  });
 }
 
 export async function attachImage(promptId: string, imageBytes: Uint8Array, generationId: string, alt: string): Promise<any> {
@@ -80,33 +79,6 @@ export async function attachImage(promptId: string, imageBytes: Uint8Array, gene
     body: imageBytes,
     signal: AbortSignal.timeout(45000)
   });
-  if (!response.ok) throw new Error(`Promptly image attachment failed: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw new PromptlyError(`Promptly image attachment failed: ${response.status} ${await response.text()}`, response.status);
   return response.json();
-}
-
-export function extractCreatedId(report: any): string | null {
-  const seen = new Set<any>();
-  const walk = (value: any): string | null => {
-    if (!value || typeof value !== "object" || seen.has(value)) return null;
-    seen.add(value);
-    if (typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value)) return value;
-    if (Array.isArray(value)) for (const item of value) {
-      const found = walk(item);
-      if (found) return found;
-    }
-    for (const [key, item] of Object.entries(value)) {
-      if (typeof item === "string" && (key === "id" || key === "promptId" || key === "prompt_id") && /^[0-9a-f-]{36}$/i.test(item)) return item;
-      const found = walk(item);
-      if (found) return found;
-    }
-    return null;
-  };
-  return walk(report);
-}
-
-export async function findDraftIdByTitle(title: string): Promise<string> {
-  const drafts = await listRecentPrompts();
-  const exact = drafts.find((item) => item?.title === title && typeof item?.id === "string");
-  if (!exact) throw new Error(`Created draft not found by title: ${title}`);
-  return exact.id;
 }

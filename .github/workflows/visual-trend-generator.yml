@@ -1,4 +1,4 @@
-name: Promptly Visual Trend Generator
+name: Promptly Image Painter
 
 on:
   workflow_dispatch:
